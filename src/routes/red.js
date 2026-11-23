@@ -58,24 +58,97 @@ router.get('/escaneo', (req, res) => {
   });
 });
 
-// Devuelve un resultado estático de escaneo para probar el endpoint POST.
+// Analiza las mediciones de la conexión actual enviadas por el teléfono.
 router.post('/escaneo', (req, res) => {
-  res.json({
+  const { connected, signalDbm, frequencyMhz } = req.body ?? {};
+  const validSignal =
+    signalDbm === undefined ||
+    (Number.isInteger(signalDbm) && signalDbm >= -126 && signalDbm <= 0);
+  const validFrequency =
+    frequencyMhz === undefined ||
+    (Number.isInteger(frequencyMhz) &&
+      ((frequencyMhz >= 2400 && frequencyMhz <= 2500) ||
+        (frequencyMhz >= 4900 && frequencyMhz <= 7125)));
+
+  if (
+    !req.body ||
+    typeof req.body !== 'object' ||
+    Array.isArray(req.body) ||
+    typeof connected !== 'boolean' ||
+    !validSignal ||
+    !validFrequency ||
+    (!connected && (signalDbm !== undefined || frequencyMhz !== undefined))
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: {
+        code: 'INVALID_WIFI_MEASUREMENT',
+        message:
+          'Envía connected como booleano y, si está conectado, signalDbm y frequencyMhz como enteros válidos cuando estén disponibles.',
+      },
+    });
+  }
+
+  if (!connected) {
+    return res.json({
+      ok: true,
+      status: 'disconnected',
+      result: {
+        connected: false,
+        signal: { dbm: null, quality: 'unavailable' },
+        frequencyMhz: null,
+        band: null,
+        security: {
+          status: 'not_assessed',
+          message: 'No se puede evaluar la seguridad sin una conexión Wi-Fi activa.',
+        },
+        recommendations: ['Conéctate a la red Wi-Fi que deseas revisar y vuelve a analizar.'],
+      },
+    });
+  }
+
+  let signalQuality = 'unavailable';
+  const recommendations = [];
+  if (signalDbm !== undefined) {
+    signalQuality =
+      signalDbm >= -50
+        ? 'excellent'
+        : signalDbm >= -67
+          ? 'good'
+          : signalDbm >= -75
+            ? 'fair'
+            : 'weak';
+
+    if (signalQuality === 'fair') {
+      recommendations.push('Acércate al punto de acceso para mejorar la señal.');
+    } else if (signalQuality === 'weak') {
+      recommendations.push('La señal es débil; acércate al punto de acceso o revisa su ubicación.');
+    }
+  }
+
+  let band = null;
+  if (frequencyMhz !== undefined) {
+    band = frequencyMhz >= 5925 ? '6 GHz' : frequencyMhz >= 4900 ? '5 GHz' : '2.4 GHz';
+  }
+
+  return res.json({
     ok: true,
-    demo: true,
     status: 'completed',
-    progress: 100,
     result: {
-      network: 'Casa_5G',
-      security: 'WPA3',
-      channel: 6,
-      frequency: '5 GHz',
-      signal: '-42 dBm',
-      quality: 'Excelente',
-      devicesFound: 12,
-      risksFound: 0,
+      connected: true,
+      signal: {
+        dbm: signalDbm ?? null,
+        quality: signalQuality,
+      },
+      frequencyMhz: frequencyMhz ?? null,
+      band,
+      security: {
+        status: 'not_assessed',
+        message:
+          'El sistema no expone el tipo de cifrado de la conexión actual; revísalo en la configuración del router.',
+      },
+      recommendations,
     },
-    message: 'Resultado de escaneo simulado; no se consultó la red.',
   });
 });
 
