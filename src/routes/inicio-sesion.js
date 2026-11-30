@@ -1,14 +1,21 @@
 const express = require('express');
+const requireAuth = require('../middleware/require-auth');
+const { AccountStoreError, authenticate, closeSession } = require('../services/account-store');
 
 const router = express.Router();
 
-// Valida el formato de las credenciales; no autentica ni crea una sesión real.
-router.post('/', (req, res) => {
+router.post('/', async (req, res, next) => {
   const { email, password } = req.body || {};
-  // Comprueba que el correo tenga un formato válido y que exista una contraseña.
   const validEmail =
-    typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-  if (!validEmail || typeof password !== 'string' || password.length === 0) {
+    typeof email === 'string' &&
+    email.length <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  if (
+    !validEmail ||
+    typeof password !== 'string' ||
+    password.length === 0 ||
+    password.length > 1024
+  ) {
     return res.status(400).json({
       ok: false,
       error: {
@@ -18,13 +25,32 @@ router.post('/', (req, res) => {
     });
   }
 
-  // Indica que la solicitud pasó la validación, pero el login sigue simulado.
-  return res.json({
-    ok: true,
-    demo: true,
-    message: 'Solicitud recibida; la autenticación no está implementada.',
-    authenticated: false,
-  });
+  try {
+    const session = await authenticate(email, password);
+    return res.json({
+      ok: true,
+      demo: false,
+      authenticated: true,
+      ...session,
+    });
+  } catch (error) {
+    if (error instanceof AccountStoreError) {
+      return res.status(error.status).json({
+        ok: false,
+        error: { code: error.code, message: error.message },
+      });
+    }
+    return next(error);
+  }
+});
+
+router.post('/cerrar', requireAuth, async (req, res, next) => {
+  try {
+    await closeSession(req.auth.token);
+    return res.json({ ok: true, demo: false, closed: true });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 module.exports = router;

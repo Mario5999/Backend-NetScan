@@ -1,70 +1,144 @@
 const assert = require('node:assert/strict');
 const { after, before, test } = require('node:test');
+const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+if (testDatabaseUrl) {
+  const databaseName = decodeURIComponent(new URL(testDatabaseUrl).pathname.slice(1));
+  if (!databaseName.endsWith('_test')) {
+    throw new Error('TEST_DATABASE_URL debe apuntar a una base cuyo nombre termine en _test.');
+  }
+  process.env.DATABASE_URL = testDatabaseUrl;
+}
+
 const app = require('../src/app');
-
+const database = testDatabaseUrl ? require('../src/db/pool') : null;
+const accountEmail = `netscan-${process.pid}-${Date.now()}@example.test`;
 let server;
-let baseUrl;
-let rootUrl;
+let origin;
+let token;
 
-before(async () => {
+function databaseTest(name, callback) {
+  return test(name, { skip: !testDatabaseUrl }, callback);
+}
+
+async function startServer() {
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`;
-  baseUrl = `${origin}/api/vistas/perfil`;
-  rootUrl = `${origin}/`;
-});
+  origin = `http://127.0.0.1:${server.address().port}`;
+}
 
-after(async () => {
+async function stopServer() {
+  if (!server) return;
   await new Promise((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
-});
+  server = null;
+}
 
-async function request(path, method, body) {
-  const response = await fetch(`${baseUrl}${path}`, {
+async function request(pathname, method, body, authToken) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const response = await fetch(`${origin}${pathname}`, {
     method,
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { response, body: await response.json() };
 }
 
+before(startServer);
+
+after(async () => {
+  await stopServer();
+  if (database && accountEmail) {
+    await database.query('DELETE FROM users WHERE normalized_email = $1', [accountEmail]);
+    await database.closePool();
+  }
+});
+
 test('root health check confirms the backend is working', async () => {
-  const response = await fetch(rootUrl);
+  const response = await fetch(`${origin}/`);
   assert.equal(response.status, 200);
-  assert.equal(await response.text(), '¡Backend funcionando correctamente!');
+  const html = await response.text();
+  assert.match(response.headers.get('content-type') || '', /text\/html/);
+  assert.match(html, /<title>NETSCAN/);
+  assert.match(html, /Backend activo/);
+  assert.doesNotMatch(html, /Consultar rutas de la API/);
 });
 
-test('profile update validates the name and does not claim to save it', async () => {
-  const invalid = await request('', 'PATCH', { name: ' ' });
-  assert.equal(invalid.response.status, 400);
-  assert.equal(invalid.body.error.code, 'INVALID_NAME');
+databaseTest('registration stores a password hash and allows one active login session', async () => {
+  const password = 'secure-password-123';
+  const registration = {
+    firstName: 'Alex', lastName: 'Morgan', email: accountEmail,
+    birthDate: '1990-01-01', password, confirmation: password, termsAccepted: true,
+  };
+  const created = await request('/api/vistas/registro', 'POST', registration);
+  assert.equal(created.response.status, 201);
+  assert.equal(created.body.profile.email, accountEmail);
 
-  const valid = await request('', 'PATCH', { name: 'Alex Morgan' });
-  assert.equal(valid.response.status, 501);
-  assert.equal(valid.body.error.code, 'PROFILE_STORAGE_REQUIRED');
-});
+  const { rows } = await database.query(
+    'SELECT id, password_salt, password_hash FROM users WHERE normalized_email = $1',
+    [accountEmail],
+  );
+  assert.equal(rows.length, 1);
+  assert.notEqual(rows[0].password_hash, password);
+  assert.equal(rows[0].password_hash.length, 128);
 
-test('password change validates fields and reports missing storage', async () => {
-  const mismatch = await request('/contrasena', 'POST', {
-    currentPassword: 'current123',
-    password: 'newPassword123',
-    confirmation: 'different123',
+  const duplicate = await request('/api/vistas/registro', 'POST', {
+    ...registration, email: accountEmail.toUpperCase(),
   });
-  assert.equal(mismatch.response.status, 400);
-  assert.equal(mismatch.body.error.code, 'PASSWORD_MISMATCH');
+  assert.equal(duplicate.response.status, 409);
 
-  const valid = await request('/contrasena', 'POST', {
-    currentPassword: 'current123',
-    password: 'newPassword123',
-    confirmation: 'newPassword123',
+  const invalid = await request('/api/vistas/inicio-sesion', 'POST', {
+    email: accountEmail, password: 'incorrect-password',
   });
-  assert.equal(valid.response.status, 501);
-  assert.equal(valid.body.error.code, 'PASSWORD_STORAGE_REQUIRED');
+  assert.equal(invalid.response.status, 401);
+
+  const firstLogin = await request('/api/vistas/inicio-sesion', 'POST', {
+    email: accountEmail, password,
+  });
+  assert.equal(firstLogin.response.status, 200);
+  assert.ok(firstLogin.body.token);
+
+  const secondLogin = await request('/api/vistas/inicio-sesion', 'POST', {
+    email: accountEmail, password,
+  });
+  assert.equal(secondLogin.response.status, 200);
+  assert.notEqual(secondLogin.body.token, firstLogin.body.token);
+  token = secondLogin.body.token;
+
+  const savedSession = await database.query(
+    'SELECT session_token_hash, session_expires_at FROM users WHERE id = $1',
+    [rows[0].id],
+  );
+  assert.equal(savedSession.rows[0].session_token_hash.length, 64);
+  assert.notEqual(savedSession.rows[0].session_token_hash, token);
+  assert.ok(savedSession.rows[0].session_expires_at);
+  const oldSession = await request('/api/vistas/perfil', 'GET', undefined, firstLogin.body.token);
+  assert.equal(oldSession.response.status, 401);
 });
 
-test('account deletion explicitly reports that no deletion occurred', async () => {
-  const result = await request('/cuenta', 'DELETE');
-  assert.equal(result.response.status, 501);
-  assert.equal(result.body.error.code, 'ACCOUNT_STORAGE_REQUIRED');
+databaseTest('profile is protected and persists across restart', async () => {
+  const unauthenticated = await request('/api/vistas/perfil', 'GET');
+  assert.equal(unauthenticated.response.status, 401);
+
+  const initial = await request('/api/vistas/perfil', 'GET', undefined, token);
+  assert.equal(initial.response.status, 200);
+  assert.equal(initial.body.profile.name, 'Alex Morgan');
+
+  const updated = await request('/api/vistas/perfil', 'PATCH', {
+    name: 'Alex NetScan', photoUri: 'file:///profile-photo.jpg',
+  }, token);
+  assert.equal(updated.body.profile.name, 'Alex NetScan');
+
+  await stopServer();
+  await startServer();
+  const persisted = await request('/api/vistas/perfil', 'GET', undefined, token);
+  assert.equal(persisted.body.profile.name, 'Alex NetScan');
+});
+
+databaseTest('logout revokes its session token', async () => {
+  const logout = await request('/api/vistas/inicio-sesion/cerrar', 'POST', {}, token);
+  assert.equal(logout.response.status, 200);
+  const afterLogout = await request('/api/vistas/perfil', 'GET', undefined, token);
+  assert.equal(afterLogout.response.status, 401);
 });

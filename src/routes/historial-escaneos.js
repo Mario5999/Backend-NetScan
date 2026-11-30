@@ -1,22 +1,49 @@
 const express = require('express');
+const requireAuth = require('../middleware/require-auth');
+const {
+  getNetworkAnalysisDetail,
+  getWifiScanHistory,
+} = require('../services/wifi-repository');
 
 const router = express.Router();
 
-// Devuelve el puntaje de red y una lista fija de escaneos para pruebas.
-router.get('/', (req, res) => {
-  res.json({
-    ok: true,
-    demo: true,
-    savedScanCount: 8,
-    networkScore: 94,
-    scoreChangeThisMonth: 6,
-    scans: [
-      { date: 'Hoy, 10:42', channel: 6, devices: 12, status: 'Segura' },
-      { date: '22 jun, 18:20', channel: 6, devices: 11, status: 'Segura' },
-      { date: '18 jun, 09:15', channel: 11, devices: 10, status: 'Riesgo medio' },
-      { date: '12 jun, 21:30', channel: 6, devices: 9, status: 'Segura' },
-    ],
-  });
+router.use(requireAuth);
+
+router.get('/', async (req, res, next) => {
+  try {
+    return res.json(await getWifiScanHistory(req.auth.userId));
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get('/:analysisId', async (req, res, next) => {
+  const { analysisId } = req.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(analysisId)) {
+    return res.status(400).json({
+      ok: false,
+      error: {
+        code: 'INVALID_ANALYSIS_ID',
+        message: 'El identificador del análisis no es válido.',
+      },
+    });
+  }
+
+  try {
+    const result = await getNetworkAnalysisDetail(req.auth.userId, analysisId);
+    if (!result) {
+      return res.status(404).json({
+        ok: false,
+        error: {
+          code: 'ANALYSIS_NOT_FOUND',
+          message: 'No se encontró un análisis de esta cuenta con ese identificador.',
+        },
+      });
+    }
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
 });
 
 module.exports = router;

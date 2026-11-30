@@ -4,9 +4,10 @@ const router = express.Router();
 // Agrupa en un solo router las operaciones relacionadas con la red.
 const redRoutes = require('./routes/red');
 
-// Registra las rutas de prueba disponibles por vista o funcionalidad.
+// Registra las rutas disponibles por vista o funcionalidad.
 const views = {
   alertas: require('./routes/alertas'),
+  analisis: require('./routes/analisis'),
   'historial-escaneos': require('./routes/historial-escaneos'),
   'inicio-sesion': require('./routes/inicio-sesion'),
   inicio: require('./routes/inicio'),
@@ -20,10 +21,11 @@ const views = {
 router.get('/', (req, res) => {
   res.json({
     ok: true,
-    api: 'NetScan Backend de prueba',
+    api: 'NetScan Backend',
     demo: true,
     views: Object.keys(views).map((view) => `/api/vistas/${view}`),
-    note: 'Las respuestas son simuladas y no guardan datos.',
+    note:
+      'Cuentas, perfil, sesión activa y datos de red se guardan en PostgreSQL; tema y notificaciones se guardan en el dispositivo. Las alertas siguen siendo de demostración.',
   });
 });
 

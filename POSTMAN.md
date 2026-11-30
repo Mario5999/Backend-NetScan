@@ -1,6 +1,10 @@
-# API de prueba para Postman
+# API de NetScan
 
-Este backend expone respuestas de prueba para las vistas de NetScan. No se conecta a la aplicación móvil, base de datos, correo ni servicios externos. Los cambios no se guardan y las respuestas con `demo: true` no representan autenticación ni operaciones reales.
+El backend guarda en PostgreSQL las cuentas, el hash y vencimiento de una única sesión activa por cuenta, perfiles, capturas Wi-Fi, análisis enviados por la app, historial y escaneos de dispositivos. El tema y las notificaciones se guardan localmente en el dispositivo. El análisis de red se calcula en el teléfono; el servidor valida y almacena el resultado recibido.
+
+Las contraseñas se almacenan con `scrypt`, nunca en texto plano. La base conserva el hash del token de sesión y su vencimiento; las sesiones duran 24 horas. Las rutas de cuenta y datos privados requieren `Authorization: Bearer <token>`. El usuario se obtiene de esa sesión, nunca de un campo recibido en el cuerpo. Los listados filtran por propietario y cada nuevo envío crea un registro de historial.
+
+Las alertas siguen siendo de demostración y no se guardan por usuario.
 
 ## Iniciar el servidor
 
@@ -10,24 +14,56 @@ Desde `Backend`:
 npm run dev
 ```
 
-Servidor local predeterminado: `http://localhost:3100`. Se puede cambiar el puerto con la variable `PORT`.
-Para comprobar que funciona, envía `GET http://localhost:3100/`; debe responder `¡Backend funcionando correctamente!`.
+Configura `DATABASE_URL` en `Backend/.env` y prepara las tablas con el esquema de `Base de datos/postgresql_schema.sql`. El servidor usa `http://localhost:3100` de forma predeterminada. `GET /` comprueba que el proceso responde.
 
-Todos los endpoints están bajo `/api/vistas`. El endpoint `GET /api` devuelve el índice de rutas disponibles.
+## Iniciar sesión y autenticar solicitudes
 
-## Rutas por vista
+1. Registra una cuenta con `POST /api/vistas/registro`.
+2. Inicia sesión con `POST /api/vistas/inicio-sesion`; la respuesta contiene un token.
+3. En rutas protegidas agrega `Authorization: Bearer <token>`.
+4. Cierra sesión con `POST /api/vistas/inicio-sesion/cerrar`.
 
-| Vista | Método y ruta | Prueba |
-|---|---|---|
-| inicio-sesion | `POST /api/vistas/inicio-sesion` | JSON: `{"email":"alex@example.com","password":"password123"}` |
-| registro | `POST /api/vistas/registro` | JSON: `{"firstName":"Alex","lastName":"Morgan","email":"alex@example.com","birthDate":"1995-06-24","password":"password123","confirmation":"password123","termsAccepted":true}` |
-| recuperación de contraseña | `POST /api/vistas/recuperar-contrasena/solicitar`, `GET /api/vistas/recuperar-contrasena/validar/DEMO-TOKEN-NO-VALIDO`, `POST /api/vistas/recuperar-contrasena/cambiar` | Solicitar JSON: `{"email":"alex@example.com"}`; validar con el token devuelto; cambiar JSON: `{"token":"DEMO-TOKEN-NO-VALIDO","password":"password123","confirmation":"password123"}` |
-| inicio | `GET /api/vistas/inicio` | Devuelve datos simulados del panel |
-| red (escaneo) | `GET /api/vistas/red/escaneo` o `POST /api/vistas/red/escaneo` | GET informa disponibilidad simulada. POST analiza las mediciones del teléfono, por ejemplo `{"connected":true,"signalDbm":-56,"frequencyMhz":5180}`. `signalDbm` y `frequencyMhz` son opcionales; no envíes SSID, BSSID ni contraseña. El tipo de cifrado no se puede verificar con estas mediciones y se informa como no evaluado. |
-| red (dispositivos) | `GET /api/vistas/red/dispositivos?q=Pixel&estado=Conocido` | Filtros opcionales `q` y `estado` |
-| red (canales) | `GET /api/vistas/red/canales` o `POST /api/vistas/red/canales/analizar` | Devuelve canales y recomendación simulados |
-| red (detalles) | `GET /api/vistas/red/detalles` | Devuelve datos simulados de la red |
-| alertas | `GET /api/vistas/alertas` o `POST /api/vistas/alertas/leidas` | La acción de marcar leídas no persiste |
-| historial-escaneos | `GET /api/vistas/historial-escaneos` | Devuelve historial simulado |
-| perfil | `GET /api/vistas/perfil`, `PATCH /api/vistas/perfil`, `PATCH /api/vistas/perfil/preferencias`, `POST /api/vistas/perfil/contrasena`, `DELETE /api/vistas/perfil/cuenta` | `PATCH /api/vistas/perfil`: JSON `{"name":"Alex Morgan","photoUri":"file:///foto.jpg"}`; solo valida, responde HTTP 501 y no guarda. La contraseña requiere `{"currentPassword":"password123","password":"newPassword123","confirmation":"newPassword123"}`; valida los campos, pero responde HTTP 501 porque no hay sesión ni almacenamiento. La eliminación de cuenta también responde HTTP 501 sin eliminar datos. Preferencias valida booleanos y tampoco persiste. |
-Para solicitudes con cuerpo, usar `Content-Type: application/json`. Los errores de validación devuelven un estado HTTP 400 y un objeto `error`.
+Registro de ejemplo:
+
+```json
+{"firstName":"Alex","lastName":"Morgan","email":"alex@example.com","birthDate":"1995-06-24","password":"password123","confirmation":"password123","termsAccepted":true}
+```
+
+Inicio de sesión:
+
+```json
+{"email":"alex@example.com","password":"password123"}
+```
+
+## Rutas privadas
+
+| Vista | Método y ruta | Función |
+| --- | --- | --- |
+| `inicio` | `GET /api/vistas/inicio` | Última captura de canales del usuario o estado vacío. |
+| `red` | `GET/POST /api/vistas/red/escaneo` | Guarda y consulta mediciones y análisis local enviados por el teléfono. |
+| `red` | `GET /api/vistas/red/dispositivos?q=...` | Dispositivos del último escaneo de ese usuario; `q` filtra por IP, nombre o puerto. |
+| `red` | `POST /api/vistas/red/dispositivos` | Crea un escaneo nuevo con los dispositivos enviados por la app. |
+| `red` | `GET/POST /api/vistas/red/canales` | Guarda o consulta capturas/análisis de canales del usuario. El POST es `/canales/analizar`. |
+| `red` | `GET /api/vistas/red/detalles` | Última captura Wi-Fi del usuario. |
+| `historial-escaneos` | `GET /api/vistas/historial-escaneos` | Historial de canales del usuario, hasta 100 registros por respuesta. |
+| `perfil` | `GET/PATCH /api/vistas/perfil` | Lee y actualiza el perfil autenticado. |
+
+## Recuperación de contraseña
+
+`POST /api/vistas/recuperar-contrasena/solicitar` valida que el correo exista en `users`; una cuenta inexistente responde HTTP 404 y no continúa el flujo. Después, `POST /api/vistas/recuperar-contrasena/generar` crea un token temporal de un solo uso, guarda solo su hash y vence a los 10 minutos. `GET /api/vistas/recuperar-contrasena/validar/:token` valida el token; `POST /api/vistas/recuperar-contrasena/cambiar` acepta el cambio solo si el token existe y no venció, actualiza el hash de contraseña y lo invalida.
+
+Como todavía no hay proveedor de correo, el endpoint de generación solo devuelve el token cuando el backend está en desarrollo local (`NODE_ENV` distinto de `production`). En producción responde HTTP 503 hasta integrar correo; no se expone el token en una respuesta pública.
+
+Ejemplos de datos que envía la app:
+
+```json
+{"devices":[{"ip":"192.168.1.8","name":"Equipo local","ports":[80,443],"isGateway":false}]}
+```
+
+El escaneo de canales incluye las redes detectadas, `currentConnection`, `channelAnalysis` y `localAnalysis`. El backend guarda el contenido recibido; no realiza el análisis de radio ni explora la red local.
+
+## Datos de ejemplo
+
+`Base de datos/postgresql_seed.sql` es opcional. Crea la cuenta local `demo@netscan.local` con contraseña `netscan-demo-password` y registros demostrativos. No uses esas credenciales fuera de una base local.
+
+Las cuentas que solo existan en el antiguo archivo `.local-cache/accounts.json` no se importan mediante el esquema; al empezar con la base nueva hay que crear una cuenta en PostgreSQL.
