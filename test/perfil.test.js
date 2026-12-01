@@ -96,6 +96,38 @@ databaseTest('password recovery requires a backup code and consumes the reset to
   }
 });
 
+databaseTest('a valid session can request a reset token only for its own account', async () => {
+  const email = `session-recovery-${accountEmail}`;
+  const password = 'original-password-123';
+  const path = '/api/vistas/recuperar-contrasena';
+  try {
+    const created = await request('/api/vistas/registro', 'POST', {
+      firstName: 'Alex', lastName: 'Morgan', email, birthDate: '1990-01-01',
+      password, confirmation: password, termsAccepted: true,
+    });
+    assert.equal(created.response.status, 201);
+    const login = await request('/api/vistas/inicio-sesion', 'POST', { email, password });
+    assert.equal(login.response.status, 200);
+    const session = login.body.token;
+    assert.equal((await request(`${path}/generar`, 'POST', { email }, 'invalid')).response.status, 401);
+    const mismatch = await request(`${path}/generar`, 'POST', { email: accountEmail }, session);
+    assert.equal(mismatch.response.status, 403);
+    assert.equal(mismatch.body.error.code, 'RECOVERY_SESSION_MISMATCH');
+    const generated = await request(`${path}/generar`, 'POST', { email: email.toUpperCase() }, session);
+    assert.equal(generated.response.status, 200);
+    assert.equal(generated.body.expiresInSeconds, 600);
+    const { token } = generated.body;
+    const validation = await request(`${path}/validar/${token}`, 'GET');
+    assert.equal(validation.body.valid, true);
+    const change = { token, password: 'updated-password-123', confirmation: 'updated-password-123' };
+    assert.equal((await request(`${path}/cambiar`, 'POST', change)).response.status, 200);
+    assert.equal((await request(`${path}/cambiar`, 'POST', change)).response.status, 400);
+    assert.equal((await request(`${path}/generar`, 'POST', { email }, session)).response.status, 401);
+  } finally {
+    await database.query('DELETE FROM users WHERE normalized_email = $1', [email]);
+  }
+});
+
 databaseTest('registration stores a password hash and allows one active login session', async () => {
   const password = 'secure-password-123';
   const registration = {

@@ -58,7 +58,10 @@ router.post('/codigo', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/generar', async (req, res, next) => {
+router.post('/generar', (req, res, next) => {
+  if (req.get('authorization') !== undefined) return requireAuth(req, res, next);
+  return next();
+}, async (req, res, next) => {
   const { email, recoveryCode } = req.body || {};
   if (!isValidEmail(email)) {
     return res.status(400).json({
@@ -66,7 +69,7 @@ router.post('/generar', async (req, res, next) => {
       error: { code: 'INVALID_EMAIL', message: 'Envía un correo electrónico válido.' },
     });
   }
-  if (typeof recoveryCode !== 'string' || !recoveryCodePattern.test(recoveryCode)) {
+  if (!req.auth && (typeof recoveryCode !== 'string' || !recoveryCodePattern.test(recoveryCode))) {
     return res.status(400).json({
       ok: false,
       error: {
@@ -77,7 +80,7 @@ router.post('/generar', async (req, res, next) => {
   }
 
   try {
-    const reset = await generatePasswordResetToken(email, recoveryCode);
+    const reset = await generatePasswordResetToken(email, { recoveryCode, sessionToken: req.auth?.token });
     return res.set('Cache-Control', 'no-store').json({
       ok: true,
       demo: false,
