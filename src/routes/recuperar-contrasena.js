@@ -1,6 +1,8 @@
 const express = require('express');
+const requireAuth = require('../middleware/require-auth');
 const {
   AccountStoreError,
+  createRecoveryCode,
   generatePasswordResetToken,
   requestPasswordReset,
   resetPassword,
@@ -9,6 +11,7 @@ const {
 
 const router = express.Router();
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const recoveryCodePattern = /^[A-Za-z0-9_-]{43}$/;
 
 function isValidEmail(email) {
   return typeof email === 'string' && email.length <= 254 && emailPattern.test(email.trim());
@@ -46,31 +49,39 @@ router.post('/solicitar', async (req, res, next) => {
   }
 });
 
+router.post('/codigo', requireAuth, async (req, res, next) => {
+  try {
+    const recoveryCode = await createRecoveryCode(req.auth.userId, req.auth.token);
+    return res.set('Cache-Control', 'no-store').status(201).json({ ok: true, recoveryCode });
+  } catch (error) {
+    return sendAccountError(error, res, next);
+  }
+});
+
 router.post('/generar', async (req, res, next) => {
-  const { email } = req.body || {};
+  const { email, recoveryCode } = req.body || {};
   if (!isValidEmail(email)) {
     return res.status(400).json({
       ok: false,
       error: { code: 'INVALID_EMAIL', message: 'Envía un correo electrónico válido.' },
     });
   }
-  if (process.env.NODE_ENV === 'production') {
-    return res.status(503).json({
+  if (typeof recoveryCode !== 'string' || !recoveryCodePattern.test(recoveryCode)) {
+    return res.status(400).json({
       ok: false,
       error: {
-        code: 'RECOVERY_EMAIL_NOT_CONFIGURED',
-        message: 'La recuperación requiere un servicio de correo configurado.',
+        code: 'INVALID_RECOVERY_CODE',
+        message: 'Ingresa tu código de recuperación.',
       },
     });
   }
 
   try {
-    const reset = await generatePasswordResetToken(email);
-    return res.json({
+    const reset = await generatePasswordResetToken(email, recoveryCode);
+    return res.set('Cache-Control', 'no-store').json({
       ok: true,
-      demo: true,
+      demo: false,
       ...reset,
-      message: 'Token temporal de desarrollo. No se envió por correo.',
     });
   } catch (error) {
     return sendAccountError(error, res, next);

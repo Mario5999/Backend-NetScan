@@ -183,23 +183,41 @@ async function requestPasswordReset(email) {
   return true;
 }
 
-async function generatePasswordResetToken(email) {
+async function createRecoveryCode(userId, sessionToken) {
+  const code = randomBytes(32).toString('base64url');
+  const codeHash = createHash('sha256').update(code).digest('hex');
+  const sessionHash = createHash('sha256').update(sessionToken).digest('hex');
+  const result = await query(
+    `UPDATE users
+     SET recovery_code_hash = $3, reset_token = NULL, reset_token_expires_at = NULL,
+         updated_at = NOW()
+     WHERE id = $1 AND session_token_hash = $2 AND session_expires_at > NOW()`,
+    [userId, sessionHash, codeHash],
+  );
+  if (!result.rowCount) {
+    throw new AccountStoreError(401, 'AUTH_REQUIRED', 'Inicia sesión para generar un código.');
+  }
+  return code;
+}
+
+async function generatePasswordResetToken(email, recoveryCode) {
   const normalizedEmail = normalizeEmail(email);
+  const codeHash = createHash('sha256').update(recoveryCode).digest('hex');
   const token = randomBytes(32).toString('base64url');
   const tokenHash = createHash('sha256').update(token).digest('hex');
   const expiresAt = new Date(Date.now() + passwordResetLifetimeMs);
   const { rows } = await query(
     `UPDATE users
      SET reset_token = $2, reset_token_expires_at = $3, updated_at = NOW()
-     WHERE normalized_email = $1
+     WHERE normalized_email = $1 AND recovery_code_hash = $4
      RETURNING id`,
-    [normalizedEmail, tokenHash, expiresAt],
+    [normalizedEmail, tokenHash, expiresAt, codeHash],
   );
   if (!rows[0]) {
     throw new AccountStoreError(
-      404,
-      'ACCOUNT_NOT_FOUND',
-      'No existe una cuenta registrada con ese correo.',
+      400,
+      'INVALID_RECOVERY_CODE',
+      'El correo o el código de recuperación no es válido.',
     );
   }
   return { token, expiresAt: expiresAt.toISOString(), expiresInSeconds: 600 };
@@ -229,6 +247,7 @@ async function resetPassword(token, password) {
          password_hash = $3,
          reset_token = NULL,
          reset_token_expires_at = NULL,
+         recovery_code_hash = NULL,
          session_token_hash = NULL,
          session_expires_at = NULL,
          updated_at = NOW()
@@ -247,6 +266,7 @@ module.exports = {
   authenticate,
   closeSession,
   createAccount,
+  createRecoveryCode,
   generatePasswordResetToken,
   getAuthenticatedUser,
   getProfile,
