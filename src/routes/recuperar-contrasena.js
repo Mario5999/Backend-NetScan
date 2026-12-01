@@ -11,7 +11,6 @@ const {
 
 const router = express.Router();
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const recoveryCodePattern = /^[A-Za-z0-9_-]{43}$/;
 
 function isValidEmail(email) {
   return typeof email === 'string' && email.length <= 254 && emailPattern.test(email.trim());
@@ -62,25 +61,16 @@ router.post('/generar', (req, res, next) => {
   if (req.get('authorization') !== undefined) return requireAuth(req, res, next);
   return next();
 }, async (req, res, next) => {
-  const { email, recoveryCode } = req.body || {};
+  const { email } = req.body || {};
   if (!isValidEmail(email)) {
     return res.status(400).json({
       ok: false,
       error: { code: 'INVALID_EMAIL', message: 'Envía un correo electrónico válido.' },
     });
   }
-  if (!req.auth && (typeof recoveryCode !== 'string' || !recoveryCodePattern.test(recoveryCode))) {
-    return res.status(400).json({
-      ok: false,
-      error: {
-        code: 'INVALID_RECOVERY_CODE',
-        message: 'Ingresa tu código de recuperación.',
-      },
-    });
-  }
 
   try {
-    const reset = await generatePasswordResetToken(email, { recoveryCode, sessionToken: req.auth?.token });
+    const reset = await generatePasswordResetToken(email, { sessionToken: req.auth?.token });
     return res.set('Cache-Control', 'no-store').json({
       ok: true,
       demo: false,

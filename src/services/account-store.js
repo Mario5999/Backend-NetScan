@@ -200,30 +200,32 @@ async function createRecoveryCode(userId, sessionToken) {
   return code;
 }
 
-async function generatePasswordResetToken(email, { recoveryCode, sessionToken }) {
+async function generatePasswordResetToken(email, { sessionToken } = {}) {
   const normalizedEmail = normalizeEmail(email);
-  const credentialHash = createHash('sha256').update(sessionToken ?? recoveryCode).digest('hex');
-  const credentialCondition = sessionToken
-    ? 'session_token_hash = $4 AND session_expires_at > NOW()'
-    : 'recovery_code_hash = $4';
   const token = randomBytes(32).toString('base64url');
   const tokenHash = createHash('sha256').update(token).digest('hex');
   const expiresAt = new Date(Date.now() + passwordResetLifetimeMs);
+  const params = [normalizedEmail, tokenHash, expiresAt];
+  let sessionCondition = '';
+  if (sessionToken) {
+    params.push(createHash('sha256').update(sessionToken).digest('hex'));
+    sessionCondition = 'AND session_token_hash = $4 AND session_expires_at > NOW()';
+  }
   const { rows } = await query(
     `UPDATE users
      SET reset_token = $2, reset_token_expires_at = $3, updated_at = NOW()
-     WHERE normalized_email = $1 AND ${credentialCondition}
+     WHERE normalized_email = $1 AND ${sessionCondition}
      RETURNING id`,
-    [normalizedEmail, tokenHash, expiresAt, credentialHash],
+    params,
   );
   if (!rows[0]) {
     if (sessionToken) {
       throw new AccountStoreError(403, 'RECOVERY_SESSION_MISMATCH', 'Usa una sesión vigente de la cuenta solicitada.');
     }
     throw new AccountStoreError(
-      400,
-      'INVALID_RECOVERY_CODE',
-      'El correo o el código de recuperación no es válido.',
+      404,
+      'ACCOUNT_NOT_FOUND',
+      'No existe una cuenta registrada con ese correo.',
     );
   }
   return { token, expiresAt: expiresAt.toISOString(), expiresInSeconds: 600 };
