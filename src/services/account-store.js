@@ -214,7 +214,7 @@ async function generatePasswordResetToken(email, { sessionToken } = {}) {
   const { rows } = await query(
     `UPDATE users
      SET reset_token = $2, reset_token_expires_at = $3, updated_at = NOW()
-     WHERE normalized_email = $1 AND ${sessionCondition}
+     WHERE normalized_email = $1 ${sessionCondition}
      RETURNING id`,
     params,
   );
