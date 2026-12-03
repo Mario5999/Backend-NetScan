@@ -14,7 +14,7 @@ Desde `Backend`:
 npm run dev
 ```
 
-Configura `DATABASE_URL` en `Backend/.env` y prepara las tablas con el esquema de `Base de datos/postgresql_schema.sql`. El servidor usa `http://localhost:3100` de forma predeterminada. `GET /` comprueba que el proceso responde.
+Configura `DATABASE_URL` en `Backend/.env` y aplica el esquema y ambas migraciones siguiendo el [README de la base de datos](https://github.com/Mario5999/BD-NetScan). El servidor usa `http://localhost:3100` de forma predeterminada. `GET /` comprueba que el proceso responde.
 
 ## Iniciar sesión y autenticar solicitudes
 
@@ -45,14 +45,14 @@ Inicio de sesión:
 | `red` | `POST /api/vistas/red/dispositivos` | Crea un escaneo nuevo con los dispositivos enviados por la app. |
 | `red` | `GET/POST /api/vistas/red/canales` | Guarda o consulta capturas/análisis de canales del usuario. El POST es `/canales/analizar`. |
 | `red` | `GET /api/vistas/red/detalles` | Última captura Wi-Fi del usuario. |
-| `historial-escaneos` | `GET /api/vistas/historial-escaneos` | Historial de canales del usuario, hasta 100 registros por respuesta. |
+| `historial-escaneos` | `GET /api/vistas/historial-escaneos` | Historial de ejecuciones de análisis del usuario. |
 | `perfil` | `GET/PATCH /api/vistas/perfil` | Lee y actualiza el perfil autenticado. |
 
 ## Recuperación de contraseña
 
-`POST /api/vistas/recuperar-contrasena/solicitar` valida que el correo exista en `users`; una cuenta inexistente responde HTTP 404 y no continúa el flujo. Después, `POST /api/vistas/recuperar-contrasena/generar` crea un token temporal de un solo uso, guarda solo su hash y vence a los 10 minutos. `GET /api/vistas/recuperar-contrasena/validar/:token` valida el token; `POST /api/vistas/recuperar-contrasena/cambiar` acepta el cambio solo si el token existe y no venció, actualiza el hash de contraseña y lo invalida.
+La implementación incluye consulta de cuenta, emisión y validación de un token temporal y cambio de contraseña. El backend almacena el hash del token, le asigna diez minutos de vigencia y lo invalida después del cambio. La revisión actual tiene pendiente una comprobación de identidad para la emisión del token. Consulta [la bitácora](REPORTE_NETSCAN.md). El backend no integra un proveedor de correo.
 
-Como todavía no hay proveedor de correo, el endpoint de generación solo devuelve el token cuando el backend está en desarrollo local (`NODE_ENV` distinto de `production`). En producción responde HTTP 503 hasta integrar correo; no se expone el token en una respuesta pública.
+## Datos que la app sincroniza
 
 Ejemplos de datos que envía la app:
 
